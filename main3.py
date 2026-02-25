@@ -1,125 +1,129 @@
 from playwright.sync_api import sync_playwright
 import pandas as pd
+import os
 import time
 
-SEARCH_TERM = "قهوة"
-URL = "https://maroof.sa/"
+FILE_NAME = "perfum.xlsx"
+SEARCH_TERMS = [
+    "عطور", "عطر", "بخور", "عود",  
+    "مبخرة", "براند عطور", "تجميل", "مسك", "عنبر", 
+    "خشب العود", "زيوت عطرية", "تغليف عطور", "تركيب عطور", 
+    "معمول بخور", "عطورات", "رشة عطر", "نخبة العود", "لوازم عطور"
+]# ابدأ بكلمات قليلة للتجربة
 
-results = []
 
-def save_data(data_list):
-    """دالة لحفظ البيانات أول بأول"""
-    df = pd.DataFrame(data_list)
-    cols = ["الاسم التجاري", "رقم الجوال", "موقع ويب", "انستجرام", "تويتر", "سناب شات", "تيك توك", "نبذة عن العمل"]
-    # التأكد من وجود الأعمدة حتى لو الداتا ناقصة
-    for col in cols:
-        if col not in df.columns:
-            df[col] = "غير متوفر"
-    df = df[cols]
-    df.to_excel("maroof_full_database.xlsx", index=False)
-    print(f"💾 تم تحديث ملف الإكسيل.. إجمالي السجلات الحالية: {len(data_list)}")
+URL = "https://eauthenticate.saudibusiness.gov.sa/inquiry"
+
+# دالة لجلب الأسماء اللي اتسحبت قبل كدة عشان مانكررهاش
+def get_collected_titles():
+    if os.path.isfile(FILE_NAME):
+        try:
+            df = pd.read_excel(FILE_NAME)
+            return set(df["اسم المتجر عربي"].astype(str).str.strip().tolist())
+        except:
+            return set()
+    return set()
+
+def save_to_excel(new_row_data):
+    columns = ["اسم المتجر عربي", "اسم المتجر انجليزي", "رقم التواصل", "رقم الدعم", "البريد الالكتروني", "الموقع الالكتروني", "واتساب", "يوتيوب", "انستجرام"]
+    new_df = pd.DataFrame([new_row_data], columns=columns)
+    if not os.path.isfile(FILE_NAME):
+        new_df.to_excel(FILE_NAME, index=False)
+    else:
+        with pd.ExcelWriter(FILE_NAME, engine='openpyxl', mode='a', if_sheet_exists='overlay') as writer:
+            existing_df = pd.read_excel(FILE_NAME)
+            new_df.to_excel(writer, index=False, header=False, startrow=len(existing_df) + 1)
+
+# تحميل الأسماء المسحوبة
+collected_titles = get_collected_titles()
+print(f"✅ تم تحميل {len(collected_titles)} سجل سابق لتجنب التكرار.")
 
 with sync_playwright() as p:
     browser = p.chromium.launch(headless=False)
-    page = browser.new_page()
+    context = browser.new_context(user_agent="Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/119.0.0.0 Safari/537.36")
+    page = context.new_page()
     
-    print(f"🚀 انطلاق! البحث عن: {SEARCH_TERM}")
-    page.goto(URL, timeout=60000)
-    
-    try:
-        # 1. تنفيذ البحث الأولي
-        page.wait_for_selector("#keyword")
-        page.fill("#keyword", SEARCH_TERM)
-        page.click(".search-btn")
+    for term in SEARCH_TERMS:
+        print(f"\n🔎 جاري البحث عن: {term}")
         
-        current_page = 1
-        
-        while True:
-            print(f"\n📑 جاري العمل على الصفحة رقم: {current_page}")
-            page.wait_for_selector(".storeCard", timeout=20000)
-            time.sleep(2) # انتظار استقرار الكروت
-            
-            stores_count = page.locator(".storeCard").count()
-            
-            for i in range(stores_count):
-                try:
-                    # الضغط على المتجر
-                    store_card = page.locator(".storeCard").nth(i)
-                    store_card.click()
-                    
-                    page.wait_for_selector(".info-card", timeout=15000)
-                    time.sleep(1)
+        page.goto(URL, wait_until="domcontentloaded", timeout=60000)
+        page.wait_for_timeout(2000)
+        page.locator("button:has-text('اسم المتجر')").click()
+        page.locator("input.h-12.block.w-full").first.fill(term)
+        page.locator("button:has-text('بحث')").click()
 
-                    def get_text(selector):
-                        try:
-                            text = page.locator(selector).first.inner_text().strip()
-                            return text if text else "غير متوفر"
-                        except:
-                            return "غير متوفر"
+        has_next_page = True
+        page_num = 1
 
-                    name = get_text("div.data-key:has-text('الاسم التجاري') + div.data-value")
-                    about = get_text("div.data-key:has-text('نبذه عن العمل') + div.data-value")
-                    phone_raw = get_text("span.data-value:has-text('05')")
-                    phone = phone_raw if "05" in phone_raw else "غير متوفر"
+        while has_next_page:
+            try:
+                # انتظار تحميل الجدول في الصفحة الحالية
+                page.wait_for_selector("table tbody tr", timeout=20000)
+                rows_count = page.locator("table tbody tr").count()
+                print(f"📄 معالجة الصفحة رقم {page_num}...")
 
-                    store_data = {
-                        "الاسم التجاري": name,
-                        "رقم الجوال": phone,
-                        "موقع ويب": "غير متوفر", "انستجرام": "غير متوفر", "تويتر": "غير متوفر",
-                        "سناب شات": "غير متوفر", "تيك توك": "غير متوفر", "نبذة عن العمل": about
-                    }
-
-                    # سحب الروابط
+                for i in range(rows_count):
                     try:
-                        links = page.locator(".media-item a").element_handles()
-                        for link in links:
-                            href = link.get_attribute("href")
-                            if not href: continue
-                            h_low = href.lower()
-                            if "instagram.com" in h_low: store_data["انستجرام"] = href
-                            elif "twitter.com" in h_low or "x.com" in h_low: store_data["تويتر"] = href
-                            elif "snapchat.com" in h_low: store_data["سناب شات"] = href
-                            elif "tiktok.com" in h_low: store_data["تيك توك"] = href
-                            elif "http" in h_low: store_data["موقع ويب"] = href
-                    except: pass
+                        row = page.locator("table tbody tr").nth(i)
+                        store_name_table = row.locator("td").first.inner_text().strip()
 
-                    results.append(store_data)
-                    print(f"✅ {len(results)}: {name}")
+                        # تخطي لو الاسم موجود مسبقاً
+                        if store_name_table in collected_titles:
+                            continue
 
-                    page.go_back()
-                    page.wait_for_selector(".storeCard", timeout=15000)
+                        row.locator("img[alt='عرض']").click()
+                        page.wait_for_selector("text=معلومات المتجر", timeout=15000)
+                        
+                        def get_txt(label):
+                            try:
+                                return page.locator(f"text={label}").locator("xpath=following::*[1]").inner_text(timeout=5000).strip()
+                            except: return "غير متوفر"
 
-                except Exception:
-                    print(f"⚠️ سجل معلق.. تخطي")
-                    page.goto(page.url) # إعادة إنعاش الصفحة
-                    page.wait_for_selector(".storeCard")
-                    continue
+                        links = {"ws": "غير متوفر", "wa": "غير متوفر", "yt": "غير متوفر", "ig": "غير متوفر"}
+                        try:
+                            p_links = page.locator("div.icon-card a")
+                            for j in range(p_links.count()):
+                                h = p_links.nth(j).get_attribute("href")
+                                if h:
+                                    if "wa.me" in h: links["wa"] = h
+                                    elif "youtube" in h: links["yt"] = h
+                                    elif "instagram" in h: links["ig"] = h
+                                    else: links["ws"] = h
+                        except: pass
 
-            # حفظ البيانات بعد نهاية كل صفحة
-            save_data(results)
+                        data = [get_txt("اسم المتجر بالعربي"), get_txt("اسم المتجر بالانجليزي"), 
+                                get_txt("رقم التواصل"), get_txt("رقم الدعم الفني"), 
+                                get_txt("البريد الإلكتروني"), links["ws"], links["wa"], links["yt"], links["ig"]]
+                        
+                        save_to_excel(data)
+                        collected_titles.add(data[0]) # إضافة الاسم للذاكرة لمنع التكرار اللحظي
+                        print(f"   📥 تم حفظ: {data[0]}")
 
-            # --- الانتقال للصفحة التالية ---
-            next_button = page.locator("a[aria-label='Next']")
-            
-            # التأكد إن الزرار موجود ومش "Disabled"
-            if next_button.count() > 0:
-                # فحص الـ class لو فيه كلمة disabled
-                parent_class = next_button.locator("..").get_attribute("class")
-                if "disabled" in parent_class:
-                    print("🏁 وصلنا لآخر صفحة!")
-                    break
+                        page.go_back()
+                        page.wait_for_selector("table tbody tr", timeout=20000)
+                        page.wait_for_timeout(500)
+
+                    except Exception as e:
+                        print(f"⚠️ خطأ في صف، جاري التخطي...")
+                        page.goto(URL) # إعادة ضبط لو تاه
+                        break
+
+                # --- كود الباجنيشن (الانتقال للصفحة التالية) ---
+                # بنستهدف زرار السهم الأخير في الترقيم (غالباً بيكون سهم لليمين)
+                next_button = page.locator("ul.pagination li:last-child a, button i.fa-chevron-left, .next-page").first
                 
-                print("➡️ جاري الانتقال للصفحة التالية...")
-                next_button.click()
-                current_page += 1
-                time.sleep(3) # وقت إضافي لتحميل الصفحة الجديدة
-            else:
-                print("🏁 لا يوجد صفحات أخرى.")
-                break
-
-    except Exception as e:
-        print(f"❌ خطأ غير متوقع: {e}")
+                if next_button.is_visible() and next_button.is_enabled():
+                    print("➡️ الانتقال للصفحة التالية...")
+                    next_button.click()
+                    page_num += 1
+                    page.wait_for_timeout(2000) # انتظار رندر الصفحة الجديدة
+                else:
+                    print(f"✅ خلصنا كل صفحات المصطلح: {term}")
+                    has_next_page = False
+            
+            except Exception as e:
+                print(f"🏁 لا توجد صفحات إضافية أو حدث خطأ: {term}")
+                has_next_page = False
 
     browser.close()
-
-print(f"\n✨ المهمة تمت بنجاح! إجمالي المتاجر: {len(results)}")
+    print("\n🔥 مبروك! الداتا كلها في جيبك.")
