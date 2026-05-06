@@ -3,7 +3,7 @@ import pandas as pd
 import os
 
 # اسم قاعدة البيانات
-DB_NAME = "saudi_business.db"
+DB_NAME = "saudi_business_fire.db"
 
 def migrate_data_fixed(excel_file_path):
     # 1. التأكد من وجود الملف
@@ -86,4 +86,4 @@ def migrate_data_fixed(excel_file_path):
 
 # --- تشغيل الكود ---
 # تأكد إن اسم الملف هنا هو نفس اسم ملف الإكسيل اللي عندك في المجلد
-migrate_data_fixed("perfum.xlsx")
+migrate_data_fixed("fire.xlsx")
